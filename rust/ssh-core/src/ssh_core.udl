@@ -1,0 +1,46 @@
+namespace ssh_core {};
+
+[Error]
+enum SSHError {
+    "ConnectionFailed",
+    "AuthFailed",
+    "ChannelError",
+    "InvalidKey",
+    "IOError",
+    "Disconnected",
+};
+
+// Callback implemented in Swift; called from the Rust read loop on a tokio worker thread.
+callback interface OutputDelegate {
+    void on_data(bytes data);
+    void on_eof();
+    void on_error(string message);
+};
+
+interface SSHClient {
+    // Opens TCP + SSH handshake. Records the server's host-key fingerprint.
+    [Throws=SSHError]
+    constructor(string host, u16 port, string username);
+
+    [Throws=SSHError]
+    void authenticate_password(string password);
+
+    [Throws=SSHError]
+    void authenticate_key(string pem, string? passphrase);
+
+    // Allocates a PTY, starts a shell, spawns the background I/O loop.
+    [Throws=SSHError]
+    void open_shell(u16 cols, u16 rows, OutputDelegate delegate);
+
+    // Write raw bytes to the shell's stdin (user keystrokes, paste).
+    [Throws=SSHError]
+    void write_stdin(bytes data);
+
+    // Signal PTY resize to the remote side.
+    void resize_pty(u16 cols, u16 rows);
+
+    void disconnect();
+
+    // SHA-256 fingerprint string: "SHA256:<base64>" or empty before connect.
+    string server_fingerprint();
+};

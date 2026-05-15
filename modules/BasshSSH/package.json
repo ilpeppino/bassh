@@ -1,0 +1,12 @@
+{
+  "name": "bassh-ssh",
+  "version": "0.1.0",
+  "description": "Expo native module wrapping the Rust SSH core",
+  "main": "src/index",
+  "types": "src/index",
+  "private": true,
+  "expo": {
+    "name": "BasshSSH",
+    "platforms": ["ios"]
+  }
+}
