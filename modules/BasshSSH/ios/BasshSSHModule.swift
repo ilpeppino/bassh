@@ -41,7 +41,7 @@ public class BasshSSHModule: Module {
         Function("writeStdin") { (connectionId: Int, base64Data: String) in
             guard let client = self.client(id: connectionId),
                   let data = Data(base64Encoded: base64Data) else { return }
-            try? client.writeStdin(data: Array(data))
+            try? client.writeStdin(data: data)
         }
 
         Function("resizePty") { (connectionId: Int, cols: Int, rows: Int) in

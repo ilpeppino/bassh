@@ -45,16 +45,32 @@ mkdir -p "$BINDINGS_DIR"
   --out-dir "$BINDINGS_DIR")
 
 # --- Create universal simulator slice ---
+# CocoaPods requires all XCFramework slices to have the same binary name.
+# Put the simulator fat binary in its own subdirectory so both can be named libssh_core.a.
 echo "==> Creating universal simulator library..."
-mkdir -p "$OUT"
-lipo -create "$SIM_ARM" "$SIM_X86" -output "$OUT/libssh_core_sim.a"
+mkdir -p "$OUT/sim"
+lipo -create "$SIM_ARM" "$SIM_X86" -output "$OUT/sim/libssh_core.a"
 
-# --- Package into XCFramework (headers = generated FFI header dir) ---
+# --- Build a clean C-only headers directory for the XCFramework ---
+# XCFramework headers must contain only C/ObjC files, not Swift.
+# The uniffi-generated modulemap's `use` directives reference clang builtins
+# that aren't always available, so we replace it with a minimal one.
+HEADERS_DIR="$OUT/headers"
+mkdir -p "$HEADERS_DIR"
+cp "$BINDINGS_DIR/ssh_coreFFI.h" "$HEADERS_DIR/"
+cat > "$HEADERS_DIR/ssh_coreFFI.modulemap" << 'EOF'
+module ssh_coreFFI {
+    header "ssh_coreFFI.h"
+    export *
+}
+EOF
+
+# --- Package into XCFramework ---
 echo "==> Packaging XCFramework..."
 rm -rf "$OUT/SshCore.xcframework"
 xcodebuild -create-xcframework \
-  -library "$DEV_LIB"               -headers "$BINDINGS_DIR" \
-  -library "$OUT/libssh_core_sim.a" -headers "$BINDINGS_DIR" \
+  -library "$DEV_LIB"               -headers "$HEADERS_DIR" \
+  -library "$OUT/sim/libssh_core.a" -headers "$HEADERS_DIR" \
   -output  "$OUT/SshCore.xcframework"
 
 echo ""

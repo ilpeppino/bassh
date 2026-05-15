@@ -1,4 +1,4 @@
-const { withDangerousMods } = require('@expo/config-plugins');
+const { withDangerousMod } = require('@expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
@@ -7,7 +7,7 @@ const path = require('path');
 // concurrency checking is on by default and breaks pods not updated for Swift 6
 // (expo-image, etc.).
 const withSwift5Pods = (config) =>
-  withDangerousMods(config, [
+  withDangerousMod(config, [
     'ios',
     async (cfg) => {
       const podfile = path.join(cfg.modRequest.platformProjectRoot, 'Podfile');

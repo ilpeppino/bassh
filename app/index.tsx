@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import type { HostConfig } from '@/types/Host';
 import { getAllHosts, deleteHost } from '@/lib/storage/hostStore';
@@ -63,6 +64,7 @@ function EmptyState() {
 }
 
 export default function HostListScreen() {
+  const insets = useSafeAreaInsets();
   const [hosts, setHosts] = useState<HostConfig[]>([]);
 
   const reload = useCallback(async () => {
@@ -90,7 +92,7 @@ export default function HostListScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <Text style={styles.title}>bassh</Text>
         <View style={styles.headerActions}>
           <Pressable
@@ -129,7 +131,10 @@ export default function HostListScreen() {
           />
         )}
         ListEmptyComponent={<EmptyState />}
-        contentContainerStyle={hosts.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={[
+          hosts.length === 0 ? styles.emptyContainer : undefined,
+          { paddingBottom: insets.bottom },
+        ]}
       />
     </View>
   );
@@ -145,7 +150,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 16,
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: C.border,
