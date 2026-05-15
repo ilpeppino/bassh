@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ONBOARDING_DONE_KEY } from './onboarding/index';
 
@@ -25,7 +26,7 @@ export default function RootLayout() {
   if (!checked) return null;
 
   return (
-    <>
+    <SafeAreaProvider>
       <StatusBar style="light" />
       <Stack screenOptions={DARK_SCREEN}>
         <Stack.Screen name="index" />
@@ -35,6 +36,6 @@ export default function RootLayout() {
         <Stack.Screen name="keys/index" />
         <Stack.Screen name="settings/index" />
       </Stack>
-    </>
+    </SafeAreaProvider>
   );
 }
