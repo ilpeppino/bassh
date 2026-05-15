@@ -1,3 +1,3 @@
 fn main() {
-    uniffi::generate_scaffolding("src/ssh_core.udl").unwrap();
+    // No UDL scaffolding needed — we use uniffi proc-macros exclusively.
 }

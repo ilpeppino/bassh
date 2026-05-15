@@ -1,10 +1,5 @@
-use russh::client;
-use russh::ChannelMsg;
-use std::sync::Arc;
+use russh::{client, ChannelMsg};
 use tokio::sync::mpsc;
-
-use crate::SSHOutputDelegate;
-use crate::error::SSHError;
 
 pub enum ChannelCmd {
     Write(Vec<u8>),
@@ -12,25 +7,24 @@ pub enum ChannelCmd {
     Disconnect,
 }
 
-/// Spawns a tokio task that owns the channel and drives the read/write loop.
-/// Returns a sender for sending stdin data and resize events.
+/// Spawns a tokio task that owns the SSH channel and drives full-duplex I/O.
+///
+/// * `out_tx` — output data (stdout + stderr) from the remote shell flows here.
+/// * Returns a sender for stdin data, resize signals, and disconnect.
 pub fn spawn_io_loop(
     mut channel: russh::Channel<client::Msg>,
-    delegate: Arc<dyn SSHOutputDelegate>,
+    out_tx: mpsc::Sender<Vec<u8>>,
 ) -> mpsc::Sender<ChannelCmd> {
-    let (tx, mut rx) = mpsc::channel::<ChannelCmd>(64);
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ChannelCmd>(64);
 
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 biased;
-
-                // Outbound commands from RN (stdin writes, resize, disconnect)
-                cmd = rx.recv() => {
+                cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(ChannelCmd::Write(data)) => {
-                            if let Err(e) = channel.data(data.as_slice()).await {
-                                delegate.on_error(e.to_string());
+                            if channel.data(data.as_slice()).await.is_err() {
                                 break;
                             }
                         }
@@ -43,26 +37,19 @@ pub fn spawn_io_loop(
                         }
                     }
                 }
-
-                // Inbound data from the remote shell
                 msg = channel.wait() => {
                     match msg {
                         Some(ChannelMsg::Data { data }) => {
-                            delegate.on_data(data[..].to_vec());
-                        }
-                        Some(ChannelMsg::ExtendedData { data, .. }) => {
-                            // stderr — write as normal output so it appears in the terminal
-                            delegate.on_data(data[..].to_vec());
-                        }
-                        Some(ChannelMsg::Eof) | None => {
-                            delegate.on_eof();
-                            break;
-                        }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => {
-                            if exit_status != 0 {
-                                delegate.on_error(format!("Process exited with status {exit_status}"));
+                            // Best-effort: if the receiver dropped, stop the loop.
+                            if out_tx.send(data.to_vec()).await.is_err() {
+                                break;
                             }
                         }
+                        Some(ChannelMsg::ExtendedData { data, .. }) => {
+                            let _ = out_tx.send(data.to_vec()).await;
+                        }
+                        Some(ChannelMsg::Eof) | None => break,
+                        Some(ChannelMsg::ExitStatus { .. }) => {}
                         _ => {}
                     }
                 }
@@ -70,14 +57,5 @@ pub fn spawn_io_loop(
         }
     });
 
-    tx
-}
-
-/// Validates that the authentication result was successful.
-pub fn require_auth(ok: bool, method: &str) -> Result<(), SSHError> {
-    if ok {
-        Ok(())
-    } else {
-        Err(SSHError::AuthFailed(format!("{method} authentication rejected")))
-    }
+    cmd_tx
 }

@@ -12,24 +12,16 @@ pub enum SSHError {
     InvalidKey(String),
     #[error("I/O error: {0}")]
     IOError(String),
-    #[error("Disconnected")]
+    #[error("Disconnected: {0}")]
     Disconnected(String),
 }
 
 impl From<russh::Error> for SSHError {
-    fn from(e: russh::Error) -> Self {
-        SSHError::ConnectionFailed(e.to_string())
-    }
+    fn from(e: russh::Error) -> Self { SSHError::ConnectionFailed(e.to_string()) }
 }
-
-impl From<russh_keys::Error> for SSHError {
-    fn from(e: russh_keys::Error) -> Self {
-        SSHError::InvalidKey(e.to_string())
-    }
+impl From<russh::keys::Error> for SSHError {
+    fn from(e: russh::keys::Error) -> Self { SSHError::InvalidKey(e.to_string()) }
 }
-
 impl From<std::io::Error> for SSHError {
-    fn from(e: std::io::Error) -> Self {
-        SSHError::IOError(e.to_string())
-    }
+    fn from(e: std::io::Error) -> Self { SSHError::IOError(e.to_string()) }
 }
