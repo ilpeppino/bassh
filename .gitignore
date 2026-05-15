@@ -43,3 +43,9 @@ yarn-error.*
 # Rust
 /rust/target/
 **/*.rs.bk
+
+# Compiled Rust static libraries — too large for GitHub (250–500 MB).
+# Run `npm run build:ssh` to regenerate after cloning.
+modules/BasshSSH/ios/libs/**/*.a
+modules/BasshSSH/ios/libs/sim/
+modules/BasshSSH/ios/libs/headers/
