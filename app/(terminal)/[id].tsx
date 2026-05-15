@@ -11,14 +11,20 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import TerminalWebView, { TerminalHandle } from '@/components/terminal/TerminalWebView';
 import AccessoryBar from '@/components/terminal/AccessoryBar';
+import ReconnectBanner from '@/components/connection/ReconnectBanner';
+import DiagnosticsSheet from '@/components/connection/DiagnosticsSheet';
 import { useSSH, SSHStatus } from '@/hooks/useSSH';
 import { useKeyboardVisible } from '@/hooks/useExternalKeyboard';
 import { useWakeLock } from '@/hooks/useWakeLock';
+import { useAppState } from '@/hooks/useAppState';
+import { useNetworkMonitor } from '@/hooks/useNetworkMonitor';
+import { useReconnect } from '@/hooks/useReconnect';
 import type { HostConfig } from '@/types/Host';
 import { getHost, touchHost } from '@/lib/storage/hostStore';
 import { getPassword, getPrivateKey, getPassphrase } from '@/lib/storage/keychain';
 import { verifyFingerprint, trustFingerprint } from '@/lib/storage/hostKeyStore';
 import { getSettings } from '@/lib/storage/settingsStore';
+import { track } from '@/lib/telemetry';
 import type { SSHConfig } from '@/modules/BasshSSH/src/types';
 
 const STATUS_COLOR: Record<SSHStatus, string> = {
@@ -31,8 +37,14 @@ export default function TerminalScreen() {
   const termRef = useRef<TerminalHandle>(null);
   const [dims, setDims] = useState({ cols: 80, rows: 24 });
   const [host, setHost] = useState<HostConfig | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const termReadyRef = useRef(false);
+  const dimsRef = useRef(dims);
+  dimsRef.current = dims;
   const keyboardVisible = useKeyboardVisible();
+  const [wakeLockEnabled, setWakeLockEnabled] = useState(true);
+
+  // ── SSH ──────────────────────────────────────────────────────────────────
 
   const onData = useCallback((base64: string) => {
     termRef.current?.writeBase64(base64);
@@ -59,85 +71,98 @@ export default function TerminalScreen() {
       }),
   });
 
-  // Retrieve settings and apply to terminal once it's ready
+  useWakeLock(status, wakeLockEnabled);
+
+  // ── Connect helper ───────────────────────────────────────────────────────
+
+  const buildConfig = useCallback(async (h: HostConfig): Promise<SSHConfig | null> => {
+    if (h.auth.type === 'password') {
+      const pwd = await getPassword(h.id);
+      if (!pwd) { Alert.alert('No password', 'Edit this host and enter a password.'); return null; }
+      return { host: h.hostname, port: h.port, username: h.username, auth: { type: 'password', password: pwd } };
+    }
+    const pem = await getPrivateKey(h.auth.keyId);
+    if (!pem) { Alert.alert('Key not found', 'The SSH key for this host was not found.'); return null; }
+    const passphrase = await getPassphrase(h.auth.keyId);
+    return { host: h.hostname, port: h.port, username: h.username, auth: { type: 'key', pem, passphrase: passphrase ?? undefined } };
+  }, []);
+
+  const doConnect = useCallback(async () => {
+    const h = host;
+    if (!h) return;
+    const cfg = await buildConfig(h);
+    if (!cfg) return;
+
+    await connect(cfg, dimsRef.current.cols, dimsRef.current.rows, (fp) =>
+      verifyFingerprint(h.hostname, h.port, fp),
+    );
+
+    await touchHost(h.id);
+    if (fingerprint) await trustFingerprint(h.hostname, h.port, fingerprint);
+    track('session_started');
+  }, [host, buildConfig, connect, fingerprint]);
+
+  // ── Reconnect ────────────────────────────────────────────────────────────
+
+  const { bannerVisible, attemptsLeft, countdown, triggerReconnect, dismiss } = useReconnect(
+    status,
+    doConnect,
+  );
+
+  // Re-connect when app comes back to foreground and session was lost
+  useAppState(() => {
+    if (status === 'disconnected' || status === 'error') {
+      triggerReconnect();
+    }
+  });
+
+  // Warn on network change; offer reconnect
+  useNetworkMonitor({
+    onOffline: () => {
+      termRef.current?.write('\r\n\x1b[33m[bassh] Network lost\x1b[0m\r\n');
+    },
+    onOnline: () => {
+      termRef.current?.write('\r\n\x1b[32m[bassh] Network restored\x1b[0m\r\n');
+      if (status === 'disconnected' || status === 'error') {
+        triggerReconnect();
+      }
+    },
+  });
+
+  // ── Settings & init ──────────────────────────────────────────────────────
+
   const applyCurrentSettings = useCallback(async () => {
     const s = await getSettings();
+    setWakeLockEnabled(s.wakeLock);
     termRef.current?.applySettings({
-      theme: s.theme,
-      fontSize: s.fontSize,
-      cursorStyle: s.cursorStyle,
-      scrollback: s.scrollback,
+      theme: s.theme, fontSize: s.fontSize,
+      cursorStyle: s.cursorStyle, scrollback: s.scrollback,
     });
   }, []);
 
-  // Wake lock — keep screen on while session is open
-  const [wakeLockEnabled, setWakeLockEnabled] = useState(true);
-  useEffect(() => {
-    getSettings().then((s) => setWakeLockEnabled(s.wakeLock));
-  }, []);
-  useWakeLock(status, wakeLockEnabled);
+  useEffect(() => { getHost(id).then(setHost); }, [id]);
 
-  const doConnect = useCallback(async (h: HostConfig, cols: number, rows: number) => {
-    let sshConfig: SSHConfig;
-    if (h.auth.type === 'password') {
-      const pwd = await getPassword(h.id);
-      if (!pwd) { Alert.alert('No password', 'Edit this host and enter a password.'); return; }
-      sshConfig = { host: h.hostname, port: h.port, username: h.username, auth: { type: 'password', password: pwd } };
-    } else {
-      const pem = await getPrivateKey(h.auth.keyId);
-      if (!pem) { Alert.alert('Key not found', 'The SSH key for this host was not found.'); return; }
-      const passphrase = await getPassphrase(h.auth.keyId);
-      sshConfig = { host: h.hostname, port: h.port, username: h.username, auth: { type: 'key', pem, passphrase: passphrase ?? undefined } };
-    }
-
-    await connect(
-      sshConfig,
-      cols,
-      rows,
-      (fp) => verifyFingerprint(h.hostname, h.port, fp),
-    );
-
-    if (status !== 'error') {
-      await touchHost(h.id);
-      if (fingerprint) await trustFingerprint(h.hostname, h.port, fingerprint);
-    }
-  }, [connect, status, fingerprint]);
-
-  const onReady = useCallback(
-    async (cols: number, rows: number) => {
-      setDims({ cols, rows });
-      termReadyRef.current = true;
-      await applyCurrentSettings();
-      if (host) doConnect(host, cols, rows);
-    },
-    [host, doConnect, applyCurrentSettings],
-  );
+  const onReady = useCallback(async (cols: number, rows: number) => {
+    setDims({ cols, rows });
+    termReadyRef.current = true;
+    await applyCurrentSettings();
+    if (host) doConnect();
+  }, [host, doConnect, applyCurrentSettings]);
 
   useEffect(() => {
-    getHost(id).then(setHost);
-  }, [id]);
-
-  useEffect(() => {
-    if (host && termReadyRef.current) {
-      doConnect(host, dims.cols, dims.rows);
-    }
+    if (host && termReadyRef.current) doConnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
 
   const onInput = useCallback((data: string) => { sendInput(data); }, [sendInput]);
+  const onResize = useCallback((cols: number, rows: number) => {
+    setDims({ cols, rows });
+    resize(cols, rows);
+  }, [resize]);
 
-  const onResize = useCallback(
-    (cols: number, rows: number) => {
-      setDims({ cols, rows });
-      resize(cols, rows);
-    },
-    [resize],
-  );
+  const handleBack = useCallback(() => { disconnect(); track('session_ended'); router.back(); }, [disconnect]);
 
-  const handleBack = useCallback(() => {
-    disconnect();
-    router.back();
-  }, [disconnect]);
+  // ── Render ───────────────────────────────────────────────────────────────
 
   return (
     <KeyboardAvoidingView
@@ -149,33 +174,28 @@ export default function TerminalScreen() {
         <Pressable onPress={handleBack} hitSlop={8}>
           <Text style={styles.back}>←</Text>
         </Pressable>
-        <Text style={styles.barTitle} numberOfLines={1}>
-          {host ? `${host.username}@${host.hostname}` : '…'}
-        </Text>
+        <Pressable onLongPress={() => setShowDiagnostics(true)} style={styles.barCenter} hitSlop={4}>
+          <Text style={styles.barTitle} numberOfLines={1}>
+            {host ? `${host.username}@${host.hostname}` : '…'}
+          </Text>
+        </Pressable>
         <View style={styles.barRight}>
-          {fingerprint ? (
-            <Text style={styles.fpText}>{fingerprint.slice(0, 16)}…</Text>
-          ) : null}
+          {fingerprint ? <Text style={styles.fpText}>{fingerprint.slice(0, 14)}…</Text> : null}
           <Text style={styles.dims}>{dims.cols}×{dims.rows}</Text>
-          <Pressable
-            onPress={() => router.push('/settings')}
-            hitSlop={8}
-            style={styles.settingsBtn}
-          >
+          <Pressable onPress={() => router.push('/settings')} hitSlop={8}>
             <Text style={styles.settingsIcon}>⚙</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Error / reconnect banner */}
-      {errorMsg ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText} numberOfLines={1}>{errorMsg}</Text>
-          <Pressable onPress={() => host && doConnect(host, dims.cols, dims.rows)} hitSlop={8}>
-            <Text style={styles.retryText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {/* Reconnect banner (slides in from top on disconnect) */}
+      <ReconnectBanner
+        visible={bannerVisible}
+        attemptsLeft={attemptsLeft}
+        countdown={countdown}
+        onReconnect={triggerReconnect}
+        onDismiss={dismiss}
+      />
 
       {/* Terminal */}
       <TerminalWebView
@@ -186,9 +206,17 @@ export default function TerminalScreen() {
         onResize={onResize}
       />
 
-      {/* Accessory bar — shown only when software keyboard is visible */}
-      {keyboardVisible && (
-        <AccessoryBar onKey={onInput} />
+      {/* Accessory bar — visible only with software keyboard */}
+      {keyboardVisible && <AccessoryBar onKey={onInput} />}
+
+      {/* Diagnostics modal (long-press the host title to open) */}
+      {host && (
+        <DiagnosticsSheet
+          visible={showDiagnostics}
+          hostname={host.hostname}
+          port={host.port}
+          onClose={() => setShowDiagnostics(false)}
+        />
       )}
     </KeyboardAvoidingView>
   );
@@ -196,22 +224,13 @@ export default function TerminalScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#1e1e1e' },
-  bar: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 12, paddingVertical: 6, gap: 8,
-  },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, gap: 6 },
   back: { color: '#fff', fontSize: 20, fontWeight: '600' },
-  barTitle: { flex: 1, color: '#fff', fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  barCenter: { flex: 1 },
+  barTitle: { color: '#fff', fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   barRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   fpText: { color: 'rgba(255,255,255,0.6)', fontSize: 10 },
   dims: { color: 'rgba(255,255,255,0.7)', fontSize: 11 },
-  settingsBtn: { padding: 2 },
   settingsIcon: { color: 'rgba(255,255,255,0.8)', fontSize: 15 },
   terminal: { flex: 1 },
-  errorBanner: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: '#cd3131', paddingHorizontal: 12, paddingVertical: 6,
-  },
-  errorText: { color: '#fff', fontSize: 12, flex: 1 },
-  retryText: { color: '#fff', fontSize: 12, fontWeight: '600', paddingLeft: 8 },
 });

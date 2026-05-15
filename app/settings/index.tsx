@@ -4,15 +4,18 @@ import { router } from 'expo-router';
 import ThemePicker from '@/components/ui/ThemePicker';
 import FontSizeStepper from '@/components/ui/FontSizeStepper';
 import { getSettings, saveSettings, type Settings, type ThemeName, type CursorStyle } from '@/lib/storage/settingsStore';
+import { isTelemetryEnabled, setTelemetryEnabled } from '@/lib/telemetry';
 
 const CURSOR_STYLES: CursorStyle[] = ['block', 'bar', 'underline'];
 const SCROLLBACK_OPTIONS = [500, 1000, 2000, 5000];
 
 export default function SettingsScreen() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [telemetry, setTelemetry] = useState(false);
 
   useEffect(() => {
     getSettings().then(setSettings);
+    isTelemetryEnabled().then(setTelemetry);
   }, []);
 
   const update = useCallback(async (patch: Partial<Settings>) => {
@@ -88,6 +91,16 @@ export default function SettingsScreen() {
             <Switch
               value={settings.wakeLock}
               onValueChange={(wakeLock) => update({ wakeLock })}
+              trackColor={{ true: '#007acc' }}
+            />
+          </Row>
+        </Section>
+
+        <Section title="Privacy">
+          <Row label="Send anonymous usage data">
+            <Switch
+              value={telemetry}
+              onValueChange={async (v) => { setTelemetry(v); await setTelemetryEnabled(v); }}
               trackColor={{ true: '#007acc' }}
             />
           </Row>
