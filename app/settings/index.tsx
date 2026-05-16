@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import ThemePicker from '@/components/ui/ThemePicker';
 import FontSizeStepper from '@/components/ui/FontSizeStepper';
@@ -10,6 +11,7 @@ const CURSOR_STYLES: CursorStyle[] = ['block', 'bar', 'underline'];
 const SCROLLBACK_OPTIONS = [500, 1000, 2000, 5000];
 
 export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [telemetry, setTelemetry] = useState(false);
 
@@ -29,7 +31,7 @@ export default function SettingsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={() => router.back()} hitSlop={8}>
           <Text style={styles.back}>← Back</Text>
         </Pressable>
@@ -37,7 +39,7 @@ export default function SettingsScreen() {
         <View style={{ width: 60 }} />
       </View>
 
-      <ScrollView style={styles.scroll}>
+      <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: insets.bottom }}>
         <Section title="Appearance">
           <Row label="Theme">
             <ThemePicker

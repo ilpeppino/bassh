@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import TerminalWebView, { TerminalHandle } from '@/components/terminal/TerminalWebView';
 import AccessoryBar from '@/components/terminal/AccessoryBar';
@@ -34,6 +35,7 @@ const STATUS_COLOR: Record<SSHStatus, string> = {
 
 export default function TerminalScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const termRef = useRef<TerminalHandle>(null);
   const [dims, setDims] = useState({ cols: 80, rows: 24 });
   const [host, setHost] = useState<HostConfig | null>(null);
@@ -71,6 +73,19 @@ export default function TerminalScreen() {
       }),
   });
 
+  const terminalStatus =
+    status === 'idle'
+      ? host ? 'Preparing session...' : 'Loading host...'
+      : status === 'connecting'
+        ? `Connecting to ${host?.hostname ?? 'host'}:${host?.port ?? 22}...`
+        : status === 'authenticating'
+          ? 'Authenticating...'
+          : status === 'error'
+            ? errorMsg ? `Connection failed: ${errorMsg}` : 'Connection failed'
+            : status === 'disconnected'
+              ? 'Disconnected'
+              : '';
+
   useWakeLock(status, wakeLockEnabled);
 
   // ── Connect helper ───────────────────────────────────────────────────────
@@ -78,11 +93,21 @@ export default function TerminalScreen() {
   const buildConfig = useCallback(async (h: HostConfig): Promise<SSHConfig | null> => {
     if (h.auth.type === 'password') {
       const pwd = await getPassword(h.id);
-      if (!pwd) { Alert.alert('No password', 'Edit this host and enter a password.'); return null; }
+      if (!pwd) {
+        const msg = 'No saved password. Edit this host and enter a password.';
+        termRef.current?.write(`\r\n\x1b[31m[bassh] ${msg}\x1b[0m\r\n`);
+        Alert.alert('No password', msg);
+        return null;
+      }
       return { host: h.hostname, port: h.port, username: h.username, auth: { type: 'password', password: pwd } };
     }
     const pem = await getPrivateKey(h.auth.keyId);
-    if (!pem) { Alert.alert('Key not found', 'The SSH key for this host was not found.'); return null; }
+    if (!pem) {
+      const msg = 'The SSH key for this host was not found.';
+      termRef.current?.write(`\r\n\x1b[31m[bassh] ${msg}\x1b[0m\r\n`);
+      Alert.alert('Key not found', msg);
+      return null;
+    }
     const passphrase = await getPassphrase(h.auth.keyId);
     return { host: h.hostname, port: h.port, username: h.username, auth: { type: 'key', pem, passphrase: passphrase ?? undefined } };
   }, []);
@@ -93,6 +118,7 @@ export default function TerminalScreen() {
     const cfg = await buildConfig(h);
     if (!cfg) return;
 
+    termRef.current?.write(`\r\n\x1b[36m[bassh] Connecting to ${h.username}@${h.hostname}:${h.port}...\x1b[0m\r\n`);
     await connect(cfg, dimsRef.current.cols, dimsRef.current.rows, (fp) =>
       verifyFingerprint(h.hostname, h.port, fp),
     );
@@ -170,7 +196,7 @@ export default function TerminalScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       {/* Status bar */}
-      <View style={[styles.bar, { backgroundColor: STATUS_COLOR[status] }]}>
+      <View style={[styles.bar, { backgroundColor: STATUS_COLOR[status], paddingTop: insets.top + 6 }]}>
         <Pressable onPress={handleBack} hitSlop={8}>
           <Text style={styles.back}>←</Text>
         </Pressable>
@@ -198,13 +224,20 @@ export default function TerminalScreen() {
       />
 
       {/* Terminal */}
-      <TerminalWebView
-        ref={termRef}
-        style={styles.terminal}
-        onReady={onReady}
-        onInput={onInput}
-        onResize={onResize}
-      />
+      <View style={styles.terminalWrap}>
+        <TerminalWebView
+          ref={termRef}
+          style={styles.terminal}
+          onReady={onReady}
+          onInput={onInput}
+          onResize={onResize}
+        />
+        {terminalStatus ? (
+          <View style={styles.statusOverlay} pointerEvents="none">
+            <Text style={styles.statusText}>{terminalStatus}</Text>
+          </View>
+        ) : null}
+      </View>
 
       {/* Accessory bar — visible only with software keyboard */}
       {keyboardVisible && <AccessoryBar onKey={onInput} />}
@@ -232,5 +265,17 @@ const styles = StyleSheet.create({
   fpText: { color: 'rgba(255,255,255,0.6)', fontSize: 10 },
   dims: { color: 'rgba(255,255,255,0.7)', fontSize: 11 },
   settingsIcon: { color: 'rgba(255,255,255,0.8)', fontSize: 15 },
+  terminalWrap: { flex: 1, backgroundColor: '#1e1e1e' },
   terminal: { flex: 1 },
+  statusOverlay: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    right: 12,
+  },
+  statusText: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import type { HostConfig } from '@/types/Host';
 import { getAllHosts, deleteHost } from '@/lib/storage/hostStore';
 
@@ -72,15 +72,11 @@ export default function HostListScreen() {
     setHosts(all.sort((a, b) => (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0)));
   }, []);
 
-  useEffect(() => {
-    reload();
-  }, [reload]);
-
-  // Reload whenever we navigate back to this screen via focus events
-  // (expo-router v3+ provides useFocusEffect via @react-navigation/native)
-  useEffect(() => {
-    reload();
-  }, [reload]);
+  useFocusEffect(
+    useCallback(() => {
+      reload();
+    }, [reload]),
+  );
 
   const handleDelete = useCallback(
     async (id: string) => {

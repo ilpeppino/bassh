@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import type { SSHKeyMetadata } from '@/types/SSHKey';
@@ -212,8 +213,10 @@ export default function KeyManagerScreen() {
 }
 
 function Header({ title, onBack }: { title: string; onBack: () => void }) {
+  const insets = useSafeAreaInsets();
+
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
       <Pressable onPress={onBack} hitSlop={8}>
         <Text style={styles.backText}>← Back</Text>
       </Pressable>

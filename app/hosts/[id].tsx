@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import type { HostConfig, AuthMethod } from '@/types/Host';
 import type { SSHKeyMetadata } from '@/types/SSHKey';
@@ -18,11 +19,15 @@ import { getAllKeys } from '@/lib/storage/keyStore';
 import { savePassword, deletePassword } from '@/lib/storage/keychain';
 
 function randomId() {
-  return crypto.randomUUID();
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return uuid;
+
+  return `host-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export default function HostFormScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const isNew = id === 'new';
 
   const [name, setName] = useState('');
@@ -84,6 +89,12 @@ export default function HostFormScreen() {
       }
 
       router.back();
+    } catch (error) {
+      console.error('Failed to save host', error);
+      Alert.alert(
+        'Could not save host',
+        error instanceof Error ? error.message : 'An unexpected error occurred while saving.',
+      );
     } finally {
       setSaving(false);
     }
@@ -109,19 +120,34 @@ export default function HostFormScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={8}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable
+          style={[styles.headerAction, styles.headerActionLeft]}
+          onPress={() => router.back()}
+          hitSlop={8}
+        >
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
-        <Text style={styles.title}>{isNew ? 'Add Host' : 'Edit Host'}</Text>
-        <Pressable onPress={handleSave} disabled={saving} hitSlop={8}>
+        <Text style={styles.title} numberOfLines={1}>
+          {isNew ? 'Add Host' : 'Edit Host'}
+        </Text>
+        <Pressable
+          style={[styles.headerAction, styles.headerActionRight]}
+          onPress={handleSave}
+          disabled={saving}
+          hitSlop={8}
+        >
           <Text style={[styles.saveText, saving && styles.disabled]}>
             {saving ? 'Saving…' : 'Save'}
           </Text>
         </Pressable>
       </View>
 
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: insets.bottom }}
+      >
         <Section title="Connection">
           <Field label="Display name" value={name} onChangeText={setName} placeholder="My Mac" />
           <Field
@@ -265,7 +291,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12,
     borderBottomWidth: 1, borderBottomColor: C.border,
   },
-  title: { color: C.text, fontSize: 17, fontWeight: '600' },
+  headerAction: {
+    minHeight: 44,
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  headerActionLeft: { width: 88, alignItems: 'flex-start' },
+  headerActionRight: { width: 88, alignItems: 'flex-end' },
+  title: {
+    color: C.text,
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   backText: { color: C.accent, fontSize: 15 },
   saveText: { color: C.accent, fontSize: 15, fontWeight: '600' },
   disabled: { opacity: 0.4 },

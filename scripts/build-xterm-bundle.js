@@ -69,7 +69,8 @@ const initScript = `
     convertEol: false,
   });
 
-  var fitAddon = new FitAddon();
+  var FitAddonCtor = window.FitAddon && (window.FitAddon.FitAddon || window.FitAddon);
+  var fitAddon = new FitAddonCtor();
   term.loadAddon(fitAddon);
   term.open(document.getElementById('terminal'));
 

@@ -69,6 +69,7 @@ impl SSHClient {
         let channel_obj = RT.block_on(conn.open_pty_shell(cols, rows))?;
 
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(256);
+        let _runtime_guard = RT.enter();
         let cmd_tx = channel::spawn_io_loop(channel_obj, out_tx);
 
         *self.cmd_tx.lock().unwrap() = Some(cmd_tx);
